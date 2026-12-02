@@ -3,7 +3,7 @@
 # 오픈소스 리눅스 과제 - Grade Manager Plus (MySQL 버전)
 #
 # 사전 준비: scripts/init_db.sh 로 DB·사용자·테이블을 만들고 ~/.my.cnf 를 작성한다.
-# 기능은 브랜치별로 추가된다: MySQL(1~7), whiptail(화면) ...
+# 기능은 브랜치별로 추가된다: MySQL(1~7), whiptail(화면), Matplotlib(4번 PDF, 8번 그래프) ...
 # 8번 이후 메뉴는 기능 브랜치를 merge 하면 자동으로 나타난다. (아래 load_features 참고)
 # 사용법: ./grade.sh [csv_file]
 #   csv_file 을 주면 DB로 가져오고(이미 있는 학번은 무시),
@@ -168,13 +168,32 @@ subject_stats() {
     ui_msg "[$label] Avg: $avg Max: $max ($max_name) Min: $min ($min_name)"
 }
 
-# ---------- [4] 성적표 저장 ----------
+# ---------- [4] 성적표 저장 (TXT + PDF) ----------
+# PDF 는 scripts/report_pdf.py (Matplotlib) 가 만든다.
+# 같은 계산 결과를 탭 구분 임시 파일(TSV)로 넘겨서 txt 와 pdf 내용이 항상 일치한다.
+make_pdf_report() {
+    local tsv=$1 today=$2
+    local pdf="report_${today}.pdf"
+    local script="$SCRIPT_DIR/scripts/report_pdf.py"
+
+    if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import matplotlib' 2>/dev/null; then
+        echo "PDF skipped: matplotlib is not installed (sudo apt install python3-matplotlib fonts-nanum)"
+        return
+    fi
+    if python3 "$script" "$pdf" "$today" < "$tsv"; then
+        echo "Saved: $pdf"
+    else
+        echo "Error: failed to create PDF"
+    fi
+}
+
 save_report() {
-    local today outfile rank=0 msg
+    local today outfile tsv rank=0 msg
     local id name kor eng math total avg grade
     declare -A dist=([A]=0 [B]=0 [C]=0 [D]=0 [F]=0)
     today=$(date +%F)
     outfile="report_${today}.txt"
+    tsv=$(mktemp)
 
     {
         echo "===== Grade Report (${today}) ====="
@@ -186,6 +205,8 @@ save_report() {
             grade=$(get_grade "$avg")
             dist[$grade]=$(( dist[$grade] + 1 ))
             echo "$rank $id $name $total $avg $grade"
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+                "$rank" "$id" "$name" "$kor" "$eng" "$math" "$total" "$avg" "$grade" >> "$tsv"
         done < <(db "SELECT id,name,kor,eng,math,kor+eng+math FROM students
                      ORDER BY kor+eng+math DESC, id ASC;")
 
@@ -196,7 +217,10 @@ save_report() {
         echo "Total students: $rank"
     } > "$outfile"
 
-    ui_msg "Saved: $outfile"
+    msg="Saved: $outfile"
+    msg+=$'\n'$(make_pdf_report "$tsv" "$today")
+    rm -f "$tsv"
+    ui_msg "$msg"
 }
 
 # ---------- [5] 학생 추가 ----------
@@ -340,7 +364,7 @@ main() {
         1 "List all scores"
         2 "Search student"
         3 "Subject statistics"
-        4 "Save report"
+        4 "Save report (TXT + PDF)"
         5 "Add student"
         6 "Update student score"
         7 "Delete student"
