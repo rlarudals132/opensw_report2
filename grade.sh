@@ -3,7 +3,8 @@
 # 오픈소스 리눅스 과제 - Grade Manager Plus (MySQL 버전)
 #
 # 사전 준비: scripts/init_db.sh 로 DB·사용자·테이블을 만들고 ~/.my.cnf 를 작성한다.
-# 기능은 브랜치별로 추가된다. 8번 이후 메뉴는 기능 브랜치를 merge 하면 자동으로 나타난다. (아래 load_features 참고)
+# 기능은 브랜치별로 추가된다: MySQL(1~7), whiptail(화면) ...
+# 8번 이후 메뉴는 기능 브랜치를 merge 하면 자동으로 나타난다. (아래 load_features 참고)
 # 사용법: ./grade.sh [csv_file]
 #   csv_file 을 주면 DB로 가져오고(이미 있는 학번은 무시),
 #   주지 않으면 DB에 저장된 데이터를 그대로 사용한다.
@@ -12,6 +13,9 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DB_NAME="grade_db"
 TAB=$'\t'
+
+# whiptail 화면 함수 (ui_menu, ui_input, ui_msg ...). whiptail 이 없으면 텍스트 방식으로 동작한다.
+source "$SCRIPT_DIR/scripts/ui.sh"
 
 # ---------- 공통 함수 ----------
 on_exit() {
@@ -85,23 +89,6 @@ import_csv() {
     echo "Imported $(( after - before )) student(s) from $file"
 }
 
-print_menu() {
-    local i
-    echo "============ Grade Manager ============"
-    echo "1) List all scores"
-    echo "2) Search student"
-    echo "3) Subject statistics"
-    echo "4) Save report"
-    echo "5) Add student"
-    echo "6) Modify student score"
-    echo "7) Delete student"
-    for i in "${!FEATURE_TAGS[@]}"; do
-        echo "${FEATURE_TAGS[i]}) ${FEATURE_TITLES[i]}"
-    done
-    echo "0) Exit"
-    echo "======================================="
-}
-
 ROW_FMT="%-10s %-10s %4s %4s %4s %6s %4s %6s\n"
 
 print_header() {
@@ -118,48 +105,59 @@ print_row() {
     printf "$ROW_FMT" "$id" "$name" "$kor" "$eng" "$math" "$total" "$avg" "$grade"
 }
 
+# ---------- 과목 선택 (3, 6번 공용) ----------
+# 고르면 SUBJ_COL(kor/eng/math), SUBJ_LABEL(KOR/ENG/MATH)을 정한다. 취소·잘못된 입력이면 실패(1).
+ask_subject() {
+    local sel
+    sel=$(ui_menu "Select subject" "Cancel" 1 "KOR" 2 "ENG" 3 "MATH") || return 1
+    case "$sel" in
+        1) SUBJ_COL="kor";  SUBJ_LABEL="KOR" ;;
+        2) SUBJ_COL="eng";  SUBJ_LABEL="ENG" ;;
+        3) SUBJ_COL="math"; SUBJ_LABEL="MATH" ;;
+        0) return 1 ;;
+        *) ui_msg "Invalid subject."; return 1 ;;
+    esac
+}
+
 # ---------- [1] 전체 성적 조회 ----------
 list_all() {
-    local id name kor eng math count=0
-    print_header
+    local id name kor eng math count=0 out
+    out=$(print_header)
     while IFS=$'\t' read -r id name kor eng math; do
-        print_row "$id" "$name" "$kor" "$eng" "$math"
+        out+=$'\n'$(print_row "$id" "$name" "$kor" "$eng" "$math")
         count=$(( count + 1 ))
     done < <(db "SELECT id,name,kor,eng,math FROM students ORDER BY id;")
-    echo "Total students: $count"
+    out+=$'\n'"Total students: $count"
+    ui_text "All scores" "$out"
 }
 
 # ---------- [2] 학생 검색 (학번 또는 이름) ----------
 search_student() {
-    local target key rows id name kor eng math
-    read -r -p "ID or name to search: " target
+    local target key rows id name kor eng math out
+    target=$(ui_input "ID or name to search") || return
     key=$(esc "$target")
     rows=$(db "SELECT id,name,kor,eng,math FROM students
                WHERE id='$key' OR name='$key' ORDER BY id;")
     if [ -z "$rows" ]; then
-        echo "No result: $target"
+        ui_msg "No result: $target"
         return
     fi
-    print_header
+    out=$(print_header)
     while IFS=$'\t' read -r id name kor eng math; do
-        print_row "$id" "$name" "$kor" "$eng" "$math"
+        out+=$'\n'$(print_row "$id" "$name" "$kor" "$eng" "$math")
     done <<< "$rows"
+    ui_text "Search result" "$out"
 }
 
 # ---------- [3] 과목별 통계 ----------
 subject_stats() {
-    local sel label col n avg max max_name min min_name
-    read -r -p "Select subject (1:KOR 2:ENG 3:MATH): " sel
-    case "$sel" in
-        1) label="KOR";  col="kor" ;;
-        2) label="ENG";  col="eng" ;;
-        3) label="MATH"; col="math" ;;
-        *) echo "Invalid subject."; return ;;
-    esac
+    local n avg max max_name min min_name
+    ask_subject || return
+    local col=$SUBJ_COL label=$SUBJ_LABEL
 
     n=$(db "SELECT COUNT(*) FROM students;")
     if [ "$n" -eq 0 ]; then
-        echo "[$label] Avg: 0 Max: 0 () Min: 0 ()"
+        ui_msg "[$label] Avg: 0 Max: 0 () Min: 0 ()"
         return
     fi
 
@@ -167,12 +165,12 @@ subject_stats() {
     avg=$(db "SELECT SUM($col) DIV COUNT(*) FROM students;")
     IFS=$'\t' read -r max max_name <<< "$(db "SELECT $col,name FROM students ORDER BY $col DESC, id ASC LIMIT 1;")"
     IFS=$'\t' read -r min min_name <<< "$(db "SELECT $col,name FROM students ORDER BY $col ASC, id ASC LIMIT 1;")"
-    echo "[$label] Avg: $avg Max: $max ($max_name) Min: $min ($min_name)"
+    ui_msg "[$label] Avg: $avg Max: $max ($max_name) Min: $min ($min_name)"
 }
 
 # ---------- [4] 성적표 저장 ----------
 save_report() {
-    local today outfile rank=0
+    local today outfile rank=0 msg
     local id name kor eng math total avg grade
     declare -A dist=([A]=0 [B]=0 [C]=0 [D]=0 [F]=0)
     today=$(date +%F)
@@ -198,82 +196,75 @@ save_report() {
         echo "Total students: $rank"
     } > "$outfile"
 
-    echo "Saved: $outfile"
+    ui_msg "Saved: $outfile"
 }
 
 # ---------- [5] 학생 추가 ----------
 add_student() {
     local id name kor eng math s
-    read -r -p "ID (8 digits): " id
+    id=$(ui_input "ID (8 digits)") || return
     if ! [[ "$id" =~ ^[0-9]{8}$ ]]; then
-        echo "Error: ID must be 8 digits"; return
+        ui_msg "Error: ID must be 8 digits"; return
     fi
     if [ "$(db "SELECT COUNT(*) FROM students WHERE id='$id';")" -gt 0 ]; then
-        echo "Error: ID already exists"; return
+        ui_msg "Error: ID already exists"; return
     fi
-    read -r -p "Name: " name
+    name=$(ui_input "Name") || return
     if ! name_ok "$name"; then
-        echo "Error: invalid name (1-20 chars, no backslash or |)"; return
+        ui_msg "Error: invalid name (1-20 chars, no backslash or |)"; return
     fi
-    read -r -p "KOR: " kor
-    read -r -p "ENG: " eng
-    read -r -p "MATH: " math
+    kor=$(ui_input "KOR") || return
+    eng=$(ui_input "ENG") || return
+    math=$(ui_input "MATH") || return
     for s in "$kor" "$eng" "$math"; do
         if ! is_score "$s"; then
-            echo "Error: scores must be integers between 0 and 100"; return
+            ui_msg "Error: scores must be integers between 0 and 100"; return
         fi
     done
     kor=$(( 10#$kor )); eng=$(( 10#$eng )); math=$(( 10#$math ))
 
     if db "INSERT INTO students VALUES ('$id','$(esc "$name")',$kor,$eng,$math);"; then
-        echo "Added: $name"
+        ui_msg "Added: $name"
     else
-        echo "Error: failed to add student"
+        ui_msg "Error: failed to add student"
     fi
 }
 
 # ---------- [6] 성적 수정 (신규) ----------
-modify_student() {
-    local id sel col score
-    read -r -p "ID to modify (8 digits): " id
+update_student() {
+    local id score
+    id=$(ui_input "ID to update (8 digits)") || return
     if ! [[ "$id" =~ ^[0-9]{8}$ ]]; then
-        echo "Error: ID must be 8 digits"; return
+        ui_msg "Error: ID must be 8 digits"; return
     fi
     if [ "$(db "SELECT COUNT(*) FROM students WHERE id='$id';")" -eq 0 ]; then
-        echo "No result: $id"; return
+        ui_msg "No result: $id"; return
     fi
-    read -r -p "Select subject (1:KOR 2:ENG 3:MATH): " sel
-    case "$sel" in
-        1) col="kor" ;;
-        2) col="eng" ;;
-        3) col="math" ;;
-        *) echo "Invalid subject."; return ;;
-    esac
-    read -r -p "New score (0-100): " score
+    ask_subject || return
+    score=$(ui_input "New score (0-100)") || return
     if ! is_score "$score"; then
-        echo "Error: scores must be integers between 0 and 100"; return
+        ui_msg "Error: scores must be integers between 0 and 100"; return
     fi
-    db "UPDATE students SET $col=$(( 10#$score )) WHERE id='$id';"
-    echo "Modified: $id ($col = $(( 10#$score )))"
+    db "UPDATE students SET $SUBJ_COL=$(( 10#$score )) WHERE id='$id';"
+    ui_msg "Updated: $id ($SUBJ_COL = $(( 10#$score )))"
 }
 
 # ---------- [7] 학생 삭제 (신규) ----------
 delete_student() {
-    local id name yn
-    read -r -p "ID to delete (8 digits): " id
+    local id name
+    id=$(ui_input "ID to delete (8 digits)") || return
     if ! [[ "$id" =~ ^[0-9]{8}$ ]]; then
-        echo "Error: ID must be 8 digits"; return
+        ui_msg "Error: ID must be 8 digits"; return
     fi
     name=$(db "SELECT name FROM students WHERE id='$id';")
     if [ -z "$name" ]; then
-        echo "No result: $id"; return
+        ui_msg "No result: $id"; return
     fi
-    read -r -p "Delete $id ($name)? (y/n): " yn
-    if [ "$yn" == "y" ]; then
+    if ui_yesno "Delete $id ($name)?"; then
         db "DELETE FROM students WHERE id='$id';"
-        echo "Deleted: $name"
+        ui_msg "Deleted: $name"
     else
-        echo "Canceled."
+        ui_msg "Canceled."
     fi
 }
 
@@ -345,20 +336,32 @@ main() {
     fi
 
     load_features
-    local choice
+    local items=(
+        1 "List all scores"
+        2 "Search student"
+        3 "Subject statistics"
+        4 "Save report"
+        5 "Add student"
+        6 "Update student score"
+        7 "Delete student"
+    )
+    local i choice
+    for i in "${!FEATURE_TAGS[@]}"; do
+        items+=("${FEATURE_TAGS[i]}" "${FEATURE_TITLES[i]}")
+    done
+
     while true; do
-        print_menu
-        read -r -p "Select> " choice || on_exit
+        choice=$(ui_menu "Grade Manager" "Exit" "${items[@]}") || on_exit
         case "$choice" in
             1) list_all ;;
             2) search_student ;;
             3) subject_stats ;;
             4) save_report ;;
             5) add_student ;;
-            6) modify_student ;;
+            6) update_student ;;
             7) delete_student ;;
             0) on_exit ;;
-            *) run_feature "$choice" || echo "Invalid choice." ;;
+            *) run_feature "$choice" || ui_msg "Invalid choice." ;;
         esac
     done
 }
