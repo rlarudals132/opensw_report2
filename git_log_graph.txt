@@ -1,0 +1,8 @@
+*   275b933 2026-12-02 16:13 kim  (HEAD -> main, origin/main, origin/HEAD) Merge pull request #2 from rlarudals132/feature/mysql
+|\  
+| * 8022052 2026-12-02 16:09 kim  (origin/feature/mysql, feature/mysql) feat(mysql): CSV 배열 방식을 MySQL 로 변경하고 DB 초기화·성적 수정·삭제 추가
+| * 7fdfca2 2026-12-01 14:48 kim  csv 파일을 mysql로 조회,성적 수정 삭제
+| * a19833d 2026-12-01 14:48 kim  mysql:db,공통함수
+|/  
+* 79e3c79 2026-12-01 14:28 kim  kim: base file grade.sh,student.csv add
+* eb59d2b 2026-11-26 16:15 kim  Initial commit
